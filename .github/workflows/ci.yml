@@ -2,8 +2,6 @@ name: CI
 on:
   # CI is run on main because new branches can only access caches from master, not previous branches.
   # So building on master allows new PR's to get the cache from before.
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
