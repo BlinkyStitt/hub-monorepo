@@ -116,9 +116,29 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-${{ hashFiles('apps/hubble/src/addon/Cargo.lock') }}
 
       - name: Install Protocol Buffer Compiler
-        uses: arduino/setup-protoc@v3
-        with:
-          version: "24.4"
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64)
+              arch=x86_64
+              checksum=5871398dfd6ac954a6adebf41f1ae3a4de915a36a6ab2fd3e8f2c00d45b50dec
+              ;;
+            aarch64)
+              arch=aarch_64
+              checksum=83ac000ff540e242b6a2ff221a3ac88d2d8e55443801b7a28e9697e5f40e8937
+              ;;
+            *) echo "Unsupported protoc architecture" >&2; exit 1 ;;
+          esac
+          install_dir="$RUNNER_TEMP/protoc"
+          mkdir -p "$install_dir"
+          archive="$install_dir/protoc.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v24.4/protoc-24.4-linux-$arch.zip" \
+            --output "$archive"
+          echo "$checksum  $archive" | sha256sum -c -
+          unzip -q "$archive" -d "$install_dir"
+          "$install_dir/bin/protoc" --version
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
