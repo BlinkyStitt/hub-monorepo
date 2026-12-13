@@ -2,8 +2,6 @@ name: CI
 on:
   # CI is run on main because new branches can only access caches from master, not previous branches.
   # So building on master allows new PR's to get the cache from before.
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
@@ -14,8 +12,8 @@ concurrency:
 
 jobs:
   build-image:
-    timeout-minutes: 10
-    runs-on: 'warp-ubuntu-latest-arm64-16x'
+    timeout-minutes: 30
+    runs-on: 'ubuntu-24.04-arm'
 
     steps:
       - uses: actions/checkout@v4
@@ -53,17 +51,17 @@ jobs:
           on_retry_command: docker logs hub
 
   test:
-    timeout-minutes: 10
+    timeout-minutes: 30
 
     strategy:
       matrix:
         include:
           - node_version: 20
-            runs_on: 'warp-ubuntu-latest-x64-16x'
+            runs_on: 'ubuntu-24.04'
           - node_version: 22.4.1 # HACK: There's an issue with node 22.7.0
-            runs_on: 'warp-ubuntu-latest-arm64-16x' # Only works on ARM for now
+            runs_on: 'ubuntu-24.04-arm' # Only works on ARM for now
           - node_version: 22.4.1 # HACK: There's an issue with node 22.7.0
-            runs_on: 'warp-ubuntu-latest-x64-16x'
+            runs_on: 'ubuntu-24.04'
 
     runs-on: ${{ matrix.runs_on }}
     name: test (${{ matrix.node_version }})
@@ -118,9 +116,29 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-${{ hashFiles('apps/hubble/src/addon/Cargo.lock') }}
 
       - name: Install Protocol Buffer Compiler
-        uses: arduino/setup-protoc@v3
-        with:
-          version: "24.4"
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64)
+              arch=x86_64
+              checksum=5871398dfd6ac954a6adebf41f1ae3a4de915a36a6ab2fd3e8f2c00d45b50dec
+              ;;
+            aarch64)
+              arch=aarch_64
+              checksum=83ac000ff540e242b6a2ff221a3ac88d2d8e55443801b7a28e9697e5f40e8937
+              ;;
+            *) echo "Unsupported protoc architecture" >&2; exit 1 ;;
+          esac
+          install_dir="$RUNNER_TEMP/protoc"
+          mkdir -p "$install_dir"
+          archive="$install_dir/protoc.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v24.4/protoc-24.4-linux-$arch.zip" \
+            --output "$archive"
+          echo "$checksum  $archive" | sha256sum -c -
+          unzip -q "$archive" -d "$install_dir"
+          "$install_dir/bin/protoc" --version
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
@@ -142,3 +160,15 @@ jobs:
         continue-on-error: true # Don't fail the build if codecov fails
         timeout-minutes: 1
 
+
+  ci_gate:
+    name: CI (ci.yml)
+    if: ${{ !cancelled() }}
+    needs: [build-image, test]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      BUILD_RESULT: ${{ needs.build-image.result }}
+      TEST_RESULT: ${{ needs.test.result }}
+    steps:
+      - run: test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success
